@@ -249,7 +249,7 @@ async function processClip(clip, { skipCheck = false } = {}) {
   }
   // Is this a pet at all? People testing the app on themselves, or doing a pet voice, stop here.
   let check = { verdict: 'unsure', reason: '', skipped: true };
-  if (skipCheck) check = { ...(clip.check || {}), verdict: 'unsure', override: true };
+  if (skipCheck) check = { ...(clip.check || {}), override: true };
   else {
     const frames = kind === 'video' ? (snaps.length ? snaps : file ? await snapsFromVideoFile(file) : []) : [];
     const note = $('#chknote');
@@ -257,7 +257,7 @@ async function processClip(clip, { skipCheck = false } = {}) {
       samples: decoded && decoded.samples, sr: decoded && decoded.sr, frames,
       onStatus: (s) => { if (s === 'download' && note) note.textContent = 'First time only: loading the small on-device models that tell pets from people (about 20 MB).'; },
     });
-    if (check.verdict === 'human') {
+    if (check.verdict !== 'pet') {
       S.pending = { clip: { ...clip, motion, snaps: [], check }, check };
       go('notpet', {}, 'replace');
       return;

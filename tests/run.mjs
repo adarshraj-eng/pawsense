@@ -7,7 +7,7 @@ import { SPECIES, personasFor } from '../js/species.js';
 import { lineFor, resolvePersona } from '../js/voice.js';
 import { buildBackup, validateBackup, applyBackup } from '../js/backup.js';
 import { computeReminders, weekCounts, insights, streakDays } from '../js/reminders.js';
-import { summarizeScores, judgeAudio, judgeVideo, combine } from '../js/guard.js';
+import { summarizeScores, judgeAudio, judgeVideo, combine, levelOf, isSilent } from '../js/guard.js';
 
 let passed = 0;
 const t = (name, fn) => {
@@ -322,10 +322,20 @@ t('an owner talking over real barks does not block the clip', () => {
   const j = judgeAudio(summarizeScores([frame({ 0: 0.5 }), frame({ 70: 0.8 }), frame({ 70: 0.7 }), frame({ 73: 0.6 })]));
   assert.equal(j.verdict, 'pet');
 });
-t('noise with no speech or animal is unsure and lets the clip through', () => {
+t('noise with no speech or animal is not a pet, so no reading', () => {
   const j = judgeAudio(summarizeScores([frame({ 300: 0.9 }), frame({ 0: 0.1, 70: 0.1 })]));
   assert.equal(j.verdict, 'unsure');
-  assert.notEqual(combine(j, null).verdict, 'human');
+  assert.equal(combine(j, null).verdict, 'nopet');
+});
+t('a silent recording is caught before any model runs', () => {
+  assert.ok(isSilent(levelOf(new Float32Array(16000))));
+  assert.ok(isSilent(levelOf(new Float32Array(16000).map(() => (Math.random() - 0.5) * 0.004))));
+  assert.ok(!isSilent(levelOf(new Float32Array(16000).map((_, i) => 0.3 * Math.sin(i / 20)))));
+  const r = combine({ verdict: 'silent', conf: 0, what: '' }, null);
+  assert.equal(r.verdict, 'silent');
+  assert.match(r.reason, /couldn't hear anything/);
+  assert.equal(combine({ verdict: 'silent', conf: 0, what: '' }, { verdict: 'unsure', conf: 0, what: '' }).verdict, 'nopet');
+  assert.equal(combine({ verdict: 'silent', conf: 0, what: '' }, { verdict: 'pet', conf: 0.7, what: 'a dog' }).verdict, 'pet');
 });
 t('video: a person and no pet is human; a pet in frame wins', () => {
   assert.equal(judgeVideo([{ person: 0.9, dog: 0, cat: 0 }, { person: 0.8, dog: 0, cat: 0 }]).verdict, 'human');
@@ -347,13 +357,18 @@ t('combining sound and video', () => {
   assert.equal(combine(unsure, person).verdict, 'human');
   assert.equal(combine(pet, person).verdict, 'pet');
   assert.equal(combine({ verdict: 'pet', conf: 0.3, what: 'a dog' }, person).verdict, 'human');
-  assert.equal(combine(null, null).verdict, 'unsure');
+  assert.equal(combine(null, null).verdict, 'nopet');
 });
 t('the not-a-pet screen names the pet, escapes it and offers both buttons', () => {
-  const S = { pets: [{ id: 'p', name: '<b>Rex</b>', sp: 'dog' }], activeId: 'p', route: { name: 'notpet' }, ui: {}, readings: [], cards: [], logs: [], settings: {}, pending: { check: { reason: 'I mostly hear speech, not a pet.' } } };
-  const html = screen(S);
+  const S = { pets: [{ id: 'p', name: '<b>Rex</b>', sp: 'dog' }], activeId: 'p', route: { name: 'notpet' }, ui: {}, readings: [], cards: [], logs: [], settings: {}, pending: { check: { verdict: 'human', reason: 'I mostly hear speech, not a pet.' } } };
+  let html = screen(S);
   assert.ok(html.includes('data-a="notpet-retry"') && html.includes('data-a="notpet-override"'));
   assert.ok(html.includes('I mostly hear speech') && !html.includes('<b>Rex</b>'));
+  for (const verdict of ['silent', 'nopet', 'error']) {
+    S.pending.check = { verdict, reason: 'x' };
+    html = screen(S);
+    assert.ok(html.includes('notpet-override') && !/undefined|\[object|<b>Rex/.test(html), verdict);
+  }
 });
 
 console.log(`\n${passed} checks passed${process.exitCode ? ', some failed' : ''}`);

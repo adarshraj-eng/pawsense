@@ -140,12 +140,24 @@ export function notPetView(S) {
   if (!pet || !p) return homeView(S);
   const sp = SPECIES[pet.sp];
   const th = THEMES[pet.sp];
+  const v = (p.check && p.check.verdict) || 'nopet';
   const why = p.check && p.check.reason ? esc(p.check.reason) : 'That did not look or sound like a pet.';
+  const name = esc(pet.name);
+  const title = v === 'human' ? `That doesn’t sound like ${name}`
+    : v === 'silent' ? 'I couldn’t hear anything'
+    : v === 'error' ? 'I couldn’t check that clip'
+    : `I couldn’t find ${name} in that clip`;
+  const tip = v === 'silent'
+    ? `Hold the phone close to ${name} and wait for a sound before you stop recording.`
+    : v === 'error'
+      ? 'Check your connection and try again. The first check loads a small model.'
+      : `Record ${name} close to the microphone or on camera, with nobody talking. A person copying a ${sp.label.toLowerCase()} won’t be read either.`;
+  const icon = v === 'silent' ? 'volume' : v === 'human' ? 'user' : 'search';
   return `<div class="screen"><div class="bd" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:80dvh;text-align:center">
-    <div class="cb" style="width:84px;height:84px;background:${th.SL}">${I('user', 38)}</div>
-    <div class="mood">That doesn’t sound like ${esc(pet.name)}</div>
+    <div class="cb" style="width:84px;height:84px;background:${th.SL}">${I(icon, 38)}</div>
+    <div class="mood">${title}</div>
     <p class="sub" style="max-width:290px;margin:0">${why} Pawsense only reads ${sp.label.toLowerCase()}s, so there is no reading this time.</p>
-    <p class="note" style="max-width:290px">Record ${esc(pet.name)} close to the microphone or on camera, with nobody talking. A person copying a ${sp.label.toLowerCase()} won’t be read either.</p>
+    <p class="note" style="max-width:290px">${tip}</p>
     <button class="pl k big" data-a="notpet-retry" style="max-width:300px">Try again</button>
     <button class="pl outline big" data-a="notpet-override" style="max-width:300px">It really is ${esc(pet.name)}</button>
   </div></div>`;

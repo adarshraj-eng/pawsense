@@ -55,10 +55,20 @@ export function judgeVideo(dets) {
   return { verdict: 'unsure', conf: 0, what: '' };
 }
 
-// Put the sound and video checks together. Only 'human' stops a reading.
+// Peak and average loudness of the raw clip, before any boost.
+export function levelOf(x) {
+  let peak = 0, sum = 0;
+  for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; sum += x[i] * x[i]; }
+  return { peak, rms: x.length ? Math.sqrt(sum / x.length) : 0 };
+}
+export const isSilent = (lvl) => lvl.peak < 0.01 || lvl.rms < 0.0015;
+
+// Put the sound and video checks together. A reading needs positive evidence of a pet:
+// verdict 'pet' passes; 'human', 'silent', 'nopet' and 'error' all stop with a reason.
 export function combine(audio, video) {
   const aHuman = audio && audio.verdict === 'human';
   const aPet = audio && audio.verdict === 'pet';
+  const aSilent = audio && audio.verdict === 'silent';
   const vHuman = video && video.verdict === 'human';
   const out = (verdict, reason) => ({ verdict, reason, audio, video });
   if (video && video.verdict === 'pet') return out('pet', `I can see ${video.what}.`);
@@ -69,7 +79,8 @@ export function combine(audio, video) {
   if (vHuman && aHuman) return out('human', `I can see a person and I mostly hear ${audio.what}.`);
   if (vHuman) return out('human', 'I can see a person and no pet in the video.');
   if (aHuman) return out('human', `I mostly hear ${audio.what}, not a pet.`);
-  return out('unsure', '');
+  if (aSilent && !video) return out('silent', "I couldn't hear anything in that clip. Check the microphone isn't muted and record closer.");
+  return out('nopet', "I couldn't hear or see a pet in that clip.");
 }
 
 // ---- browser: models --------------------------------------------------------------------------
@@ -151,12 +162,15 @@ export async function checkClip({ samples, sr, frames = [], onStatus = () => {} 
     if (!modelsReady()) onStatus('download');
     let audio = null;
     let video = null;
-    if (samples && samples.length) audio = judgeAudio(summarizeScores(await scoreAudio(samples, sr)));
+    if (samples && samples.length) {
+      if (isSilent(levelOf(samples))) audio = { verdict: 'silent', conf: 0, what: '' };
+      else audio = judgeAudio(summarizeScores(await scoreAudio(samples, sr)));
+    }
     if (frames.length) video = judgeVideo(await scoreFrames(frames));
     const r = combine(audio, video);
     return { verdict: r.verdict, reason: r.reason, audio, video };
   } catch (e) {
-    console.warn('Pet check failed, letting the clip through', e);
-    return { verdict: 'unsure', reason: '', error: true, audio: null, video: null };
+    console.warn('Pet check failed', e);
+    return { verdict: 'error', reason: "I couldn't run the pet check on this device, so I can't tell if that was a pet.", error: true, audio: null, video: null };
   }
 }
