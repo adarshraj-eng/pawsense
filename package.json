@@ -1,0 +1,11 @@
+{
+  "name": "pawsense",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pawsense: an on-device pet sound and behaviour reader for dogs and cats. No accounts, no servers, no API spend.",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node tests/run.mjs"
+  }
+}
