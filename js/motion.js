@@ -91,8 +91,23 @@ export class MotionSampler {
     this.prev = null;
     this.samples = [];
     this.timer = null;
+    this.snaps = []; // a few larger frames for the person/pet check
+    this.snapTimer = null;
+  }
+  snap() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 240;
+      c.getContext('2d').drawImage(this.video, 0, 0, 320, 240);
+      if (this.snaps.length < 8) this.snaps.push(c);
+    } catch (e) {
+      /* video not ready yet */
+    }
   }
   start(fps = 6) {
+    setTimeout(() => this.snap(), 400);
+    this.snapTimer = setInterval(() => this.snap(), 1500);
     this.timer = setInterval(() => {
       try {
         this.ctx.drawImage(this.video, 0, 0, W, H);
@@ -106,8 +121,43 @@ export class MotionSampler {
   }
   stop() {
     clearInterval(this.timer);
+    clearInterval(this.snapTimer);
     return summarizeMotion(this.samples);
   }
+}
+
+// A few evenly spaced frames from an uploaded video, for the person/pet check.
+export async function snapsFromVideoFile(file, n = 6) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  v.src = url;
+  const out = [];
+  try {
+    await once(v, 'loadedmetadata', 4000);
+    if (!isFinite(v.duration)) {
+      v.currentTime = 1e6;
+      await once(v, 'timeupdate', 1500);
+    }
+    const dur = Math.min(isFinite(v.duration) ? v.duration : 15, 15);
+    if (!(dur > 0.3)) return out;
+    for (let i = 0; i < n; i++) {
+      v.currentTime = (dur * (i + 0.5)) / n;
+      await once(v, 'seeked', 800);
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 240;
+      c.getContext('2d').drawImage(v, 0, 0, 320, 240);
+      out.push(c);
+    }
+  } catch (e) {
+    /* return what we have */
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return out;
 }
 
 const once = (el, ev, ms) =>

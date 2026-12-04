@@ -5,7 +5,8 @@ import { screen, sheetView, themeFor, activePet } from './views.js';
 import { SPECIES } from './species.js';
 import { interpret, learn, mergeEmbedding, similarity, MATCH } from './engine.js';
 import { decodeBlob, analyzeSamples } from './audio.js';
-import { MotionSampler, analyzeVideoFile } from './motion.js';
+import { MotionSampler, analyzeVideoFile, snapsFromVideoFile } from './motion.js';
+import { checkClip } from './guard.js';
 import { lineFor, resolvePersona, speak, stopSpeaking } from './voice.js';
 import { buildBackup, validateBackup, applyBackup, backupFileName } from './backup.js';
 
@@ -58,7 +59,7 @@ window.addEventListener('popstate', (e) => {
   depth = Math.max(0, depth - 1);
   stopCapture();
   const st = e.state;
-  S.route = st && st.name && st.name !== 'analyzing' ? st : { name: S.pets.length ? 'home' : 'welcome' };
+  S.route = st && st.name && st.name !== 'analyzing' && st.name !== 'notpet' ? st : { name: S.pets.length ? 'home' : 'welcome' };
   S.ui.sheet = null;
   S.ui.dd = false;
   render();
@@ -216,23 +217,28 @@ function onRecordStop() {
   if (media.discard) return;
   const video = S.ui.mode === 'video';
   const blob = new Blob(media.chunks, { type: (media.rec && media.rec.mimeType) || media.mime || (video ? 'video/webm' : 'audio/webm') });
+  const snaps = media.motion ? media.motion.snaps : [];
   const motion = media.motion ? media.motion.stop() : null;
   media.motion = null;
   stopCapture();
-  processClip({ blob, kind: video ? 'video' : 'audio', motion });
+  processClip({ blob, kind: video ? 'video' : 'audio', motion, snaps });
 }
 
 // ---- analysis ------------------------------------------------------------------------------
-async function processClip({ blob, kind, motion = null, file = null }) {
+// skipCheck is set when the owner says "it really is my pet" after the person/pet check said no.
+async function processClip(clip, { skipCheck = false } = {}) {
+  const { blob, kind, file = null, snaps = [] } = clip;
+  let motion = clip.motion || null;
   const pet = activePet(S);
   if (!pet) return;
   const context = S.ui.ctx.trim();
   const chips = [...S.ui.chips];
   go('analyzing', {}, 'replace');
   let sound = null;
+  let decoded = null;
   try {
-    const { samples, sr } = await decodeBlob(blob);
-    const { events, ...rest } = analyzeSamples(samples, sr);
+    decoded = await decodeBlob(blob);
+    const { events, ...rest } = analyzeSamples(decoded.samples, decoded.sr);
     sound = rest;
   } catch (e) { console.warn('Audio could not be decoded', e); }
   if (kind === 'video' && !motion && file) motion = await analyzeVideoFile(file);
@@ -241,10 +247,30 @@ async function processClip({ blob, kind, motion = null, file = null }) {
     go('home', {}, 'replace');
     return;
   }
+  // Is this a pet at all? People testing the app on themselves, or doing a pet voice, stop here.
+  let check = { verdict: 'unsure', reason: '', skipped: true };
+  if (skipCheck) check = { ...(clip.check || {}), verdict: 'unsure', override: true };
+  else {
+    const frames = kind === 'video' ? (snaps.length ? snaps : file ? await snapsFromVideoFile(file) : []) : [];
+    const note = $('#chknote');
+    check = await checkClip({
+      samples: decoded && decoded.samples, sr: decoded && decoded.sr, frames,
+      onStatus: (s) => { if (s === 'download' && note) note.textContent = 'First time only: loading the small on-device models that tell pets from people (about 20 MB).'; },
+    });
+    if (check.verdict === 'human') {
+      S.pending = { clip: { ...clip, motion, snaps: [], check }, check };
+      go('notpet', {}, 'replace');
+      return;
+    }
+  }
   const hour = new Date().getHours();
   const recentPain = S.readings.filter((r) => r.petId === pet.id && Date.now() - r.ts < 7 * 864e5 && r.result.mood === 'pain').length;
   const result = interpret({ sp: pet.sp, sound, motion, chips, context, hour }, pet, S.cards.filter((c) => c.petId === pet.id), recentPain);
-  const reading = { id: uid(), petId: pet.id, ts: Date.now(), kind, sound, motion, chips, context, hour, result, feedback: null };
+  const slim = (v) => (v ? { verdict: v.verdict, conf: Math.round(v.conf * 100) / 100, what: v.what } : null);
+  const reading = {
+    id: uid(), petId: pet.id, ts: Date.now(), kind, sound, motion, chips, context, hour, result, feedback: null,
+    check: { verdict: check.verdict, override: !!check.override, audio: slim(check.audio), video: slim(check.video) },
+  };
   S.readings.unshift(reading);
   await db.put('readings', reading);
   S.ui.ctx = '';
@@ -286,6 +312,8 @@ async function saveAllSettings() { await db.saveSettings(S.settings); }
 // ---- actions (data-a) ----------------------------------------------------------------------
 const ACT = {
   start: () => go('setup'),
+  'notpet-retry': () => { S.pending = null; go('home', {}, 'replace'); },
+  'notpet-override': () => { const p = S.pending; S.pending = null; if (p) processClip(p.clip, { skipCheck: true }); },
   back: () => (depth > 0 ? history.back() : go('home', {}, 'none')),
   tab: (el) => go(el.dataset.route),
   go: (el) => go(el.dataset.route),

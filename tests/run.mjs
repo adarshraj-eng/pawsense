@@ -7,6 +7,7 @@ import { SPECIES, personasFor } from '../js/species.js';
 import { lineFor, resolvePersona } from '../js/voice.js';
 import { buildBackup, validateBackup, applyBackup } from '../js/backup.js';
 import { computeReminders, weekCounts, insights, streakDays } from '../js/reminders.js';
+import { summarizeScores, judgeAudio, judgeVideo, combine } from '../js/guard.js';
 
 let passed = 0;
 const t = (name, fn) => {
@@ -298,6 +299,61 @@ t('every sheet renders', () => {
     const html = sheetView(S);
     assert.ok(html.includes('class="sheet"') && !/undefined|\[object/.test(html), sh.type);
   }
+});
+
+// ---- person or pet ---------------------------------------------------------------
+const frame = (o) => { const f = new Array(521).fill(0); for (const [i, v] of Object.entries(o)) f[i] = v; return f; };
+t('speech frames are judged human, with a plain reason', () => {
+  const j = judgeAudio(summarizeScores([frame({ 0: 0.9 }), frame({ 0: 0.8, 2: 0.4 }), frame({})]));
+  assert.equal(j.verdict, 'human');
+  assert.equal(j.what, 'speech');
+});
+t('a person doing a bark is still human when speech dominates', () => {
+  const j = judgeAudio(summarizeScores([frame({ 0: 0.7, 70: 0.3 }), frame({ 0: 0.6, 70: 0.35 }), frame({ 70: 0.5, 0: 0.2 })]));
+  assert.equal(j.verdict, 'human');
+});
+t('bark and meow frames are judged a pet', () => {
+  assert.equal(judgeAudio(summarizeScores([frame({ 70: 0.8 }), frame({ 69: 0.6 })])).verdict, 'pet');
+  const cat = judgeAudio(summarizeScores([frame({ 78: 0.7 }), frame({})]));
+  assert.equal(cat.verdict, 'pet');
+  assert.match(cat.what, /cat/);
+});
+t('an owner talking over real barks does not block the clip', () => {
+  const j = judgeAudio(summarizeScores([frame({ 0: 0.5 }), frame({ 70: 0.8 }), frame({ 70: 0.7 }), frame({ 73: 0.6 })]));
+  assert.equal(j.verdict, 'pet');
+});
+t('noise with no speech or animal is unsure and lets the clip through', () => {
+  const j = judgeAudio(summarizeScores([frame({ 300: 0.9 }), frame({ 0: 0.1, 70: 0.1 })]));
+  assert.equal(j.verdict, 'unsure');
+  assert.notEqual(combine(j, null).verdict, 'human');
+});
+t('video: a person and no pet is human; a pet in frame wins', () => {
+  assert.equal(judgeVideo([{ person: 0.9, dog: 0, cat: 0 }, { person: 0.8, dog: 0, cat: 0 }]).verdict, 'human');
+  const v = judgeVideo([{ person: 0.9, dog: 0.6, cat: 0 }, { person: 0.9, dog: 0, cat: 0 }]);
+  assert.equal(v.verdict, 'pet');
+  assert.equal(v.what, 'a dog');
+  assert.equal(judgeVideo([{ person: 0.1, dog: 0, cat: 0 }]).verdict, 'unsure');
+  assert.equal(judgeVideo([]), null);
+});
+t('combining sound and video', () => {
+  const human = { verdict: 'human', conf: 0.9, what: 'speech' };
+  const pet = { verdict: 'pet', conf: 0.8, what: 'a dog barking' };
+  const person = { verdict: 'human', conf: 0.9, what: 'a person' };
+  const dog = { verdict: 'pet', conf: 0.7, what: 'a dog' };
+  const unsure = { verdict: 'unsure', conf: 0, what: '' };
+  assert.equal(combine(human, null).verdict, 'human');
+  assert.equal(combine(human, person).verdict, 'human');
+  assert.equal(combine(human, dog).verdict, 'pet');
+  assert.equal(combine(unsure, person).verdict, 'human');
+  assert.equal(combine(pet, person).verdict, 'pet');
+  assert.equal(combine({ verdict: 'pet', conf: 0.3, what: 'a dog' }, person).verdict, 'human');
+  assert.equal(combine(null, null).verdict, 'unsure');
+});
+t('the not-a-pet screen names the pet, escapes it and offers both buttons', () => {
+  const S = { pets: [{ id: 'p', name: '<b>Rex</b>', sp: 'dog' }], activeId: 'p', route: { name: 'notpet' }, ui: {}, readings: [], cards: [], logs: [], settings: {}, pending: { check: { reason: 'I mostly hear speech, not a pet.' } } };
+  const html = screen(S);
+  assert.ok(html.includes('data-a="notpet-retry"') && html.includes('data-a="notpet-override"'));
+  assert.ok(html.includes('I mostly hear speech') && !html.includes('<b>Rex</b>'));
 });
 
 console.log(`\n${passed} checks passed${process.exitCode ? ', some failed' : ''}`);

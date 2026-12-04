@@ -23,7 +23,7 @@ http
     if (p.endsWith('/')) p += 'index.html';
     const file = path.resolve(root, '.' + p);
     const rel = path.relative(root, file).replaceAll('\\', '/');
-    const ok = allowed.includes(rel) || rel.startsWith('css/') || rel.startsWith('js/') || rel.startsWith('assets/');
+    const ok = allowed.includes(rel) || rel.startsWith('css/') || rel.startsWith('js/') || rel.startsWith('assets/') || rel.startsWith('models/') || rel.startsWith('vendor/');
     if (!file.startsWith(root + path.sep) || !ok) {
       res.writeHead(404);
       return res.end('Not found');

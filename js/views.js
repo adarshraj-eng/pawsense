@@ -130,7 +130,25 @@ export function captureView(S) {
 export function analyzingView(S) {
   const pet = activePet(S);
   const th = THEMES[pet.sp];
-  return `<div class="screen"><div class="bd" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:70dvh"><div>${ring(200, th, { photo: pet.photo, letter: pet.name[0], bg: th.SL })}</div><div class="mood">Listening to ${esc(pet.name)}…</div><p class="note center" style="max-width:260px">Checking the sound, the movement and what you told me, then comparing with what I know about ${esc(pet.name)}.</p></div></div>`;
+  return `<div class="screen"><div class="bd" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:70dvh"><div>${ring(200, th, { photo: pet.photo, letter: pet.name[0], bg: th.SL })}</div><div class="mood">Listening to ${esc(pet.name)}…</div><p class="note center" style="max-width:260px">Checking the sound, the movement and what you told me, then comparing with what I know about ${esc(pet.name)}.</p><p class="note center" id="chknote" style="max-width:280px"></p></div></div>`;
+}
+
+// Shown when the person/pet check hears or sees a person instead of the pet.
+export function notPetView(S) {
+  const pet = activePet(S);
+  const p = S.pending;
+  if (!pet || !p) return homeView(S);
+  const sp = SPECIES[pet.sp];
+  const th = THEMES[pet.sp];
+  const why = p.check && p.check.reason ? esc(p.check.reason) : 'That did not look or sound like a pet.';
+  return `<div class="screen"><div class="bd" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:80dvh;text-align:center">
+    <div class="cb" style="width:84px;height:84px;background:${th.SL}">${I('user', 38)}</div>
+    <div class="mood">That doesn’t sound like ${esc(pet.name)}</div>
+    <p class="sub" style="max-width:290px;margin:0">${why} Pawsense only reads ${sp.label.toLowerCase()}s, so there is no reading this time.</p>
+    <p class="note" style="max-width:290px">Record ${esc(pet.name)} close to the microphone or on camera, with nobody talking. A person copying a ${sp.label.toLowerCase()} won’t be read either.</p>
+    <button class="pl k big" data-a="notpet-retry" style="max-width:300px">Try again</button>
+    <button class="pl outline big" data-a="notpet-override" style="max-width:300px">It really is ${esc(pet.name)}</button>
+  </div></div>`;
 }
 
 // ---- reading -----------------------------------------------------------------------
@@ -263,6 +281,7 @@ export function screen(S) {
     case 'setup': return setupView(S);
     case 'capture': return captureView(S);
     case 'analyzing': return analyzingView(S);
+    case 'notpet': return notPetView(S);
     case 'reading': return readingView(S);
     case 'voices': return voicesView(S);
     case 'journal': return journalView(S);
